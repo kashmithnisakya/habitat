@@ -32,6 +32,20 @@ jobs:
         timeout-minutes: 10
         run: cargo test -p habitat-broker -p habitat-cli real_keystore -- --ignored
 
+  interpreter:
+    name: Rust on the interpreter
+    runs-on: ubuntu-latest
+    env:
+      # Runs every agent on Wasmtime's interpreter, as an iPhone would have to, in place of
+      # machine code. See `Execution::for_this_device` in the Wasmtime backend.
+      RUSTFLAGS: --cfg habitat_interpreter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo test --workspace --no-fail-fast
+
   windows-getting-started:
     name: Getting started on Windows
     runs-on: windows-latest

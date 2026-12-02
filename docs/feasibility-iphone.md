@@ -26,6 +26,7 @@ These results would reopen the decision:
 | Can it run a component inside an iPhone app? | Yes in a simulator, in all eight modes, called from Swift | Real iPhone |
 | Does the interpreter work where machine code is refused? | Yes on a Mac with that rule switched on. Machine code was refused there in all four modes that use it | Real iPhone |
 | Do Habitat's time limits work under the interpreter? | Yes. A guest that won't stop was stopped 219 ms into a 200 ms limit, with machine code refused | Real iPhone |
+| Do Habitat's real agents and attack tests pass on the interpreter? | Yes, on computers. [The backend](architecture.md#backends) can run agents on it, and CI runs every test that way | Real iPhone |
 | Does the interpreter need a compiler in the app? | No. A build with no compiler runs Pulley bytecode, and is about 8 MB smaller, at 4.7 MB against 12.4 MB | A decision on [how agents get compiled](#how-agents-should-run-on-iphone) |
 | Does Habitat's real core build for iPhone? | The core and the Wasmtime backend do. The broker doesn't, because of its keystore library | A fix in [#34](https://github.com/kashmithnisakya/habitat/issues/34) |
 | What does it cost? | [Measured in a simulator](#costs) | Real iPhone, memory limit, battery |
@@ -50,7 +51,7 @@ An iPhone only runs machine code that Apple has signed, so an app can't run code
 Two things follow:
 
 - **Cranelift can stay in the app as a compiler.** Turning WebAssembly into Pulley bytecode needs no executable memory, so an iPhone app can compile an agent itself, as the Android plan does.
-- **The app must never try machine code on iPhone.** One mode wasn't refused with an error. The whole program was killed. The real backend has to choose Pulley before it does anything else there.
+- **The app must never try machine code on iPhone.** One mode wasn't refused with an error. The whole program was killed. So the real backend chooses Pulley there, and refuses machine code instead of trying it.
 
 The same run also checked the time limit. Habitat's real backend stops an agent with Wasmtime's epoch interruption, which has to be compiled into the agent's code, so it could have behaved differently in Pulley bytecode. It didn't: a guest that won't stop was stopped 219 ms into a 200 ms limit, with the clock checked every 50 ms as the real backend does.
 
@@ -87,9 +88,8 @@ The [feasibility README](../ios/feasibility/README.md#measurements) has the full
 
 Agent packages are untrusted, so loading precompiled code from them would break our [security rules](../AGENTS.md#security-rules). That rules out the third option unless Habitat runs a trusted builder.
 
-Three things have to change in the real code first:
+The backend already selects Pulley on iPhone, and every test in the workspace also runs on the interpreter in CI, including the attack tests. Two things still have to change in the real code:
 
-- **The backend has to select Pulley.** Today it always compiles to machine code, and its Wasmtime build doesn't include the interpreter.
 - **The limits on compiling have to be measured again.** [They were set](compile-costs.md) for machine code on one version of Wasmtime, and compiling to Pulley bytecode may cost a different amount.
 - **Saved bytecode needs protecting,** as on Android. The interpreter rejected machine code and a file that was cut short, but Wasmtime doesn't check the code inside a saved file.
 
@@ -142,7 +142,7 @@ This fits the design, with three consequences for [#35](https://github.com/kashm
 | Crate | Result |
 |---|---|
 | `habitat-core` | Builds |
-| `habitat-backend-wasm` | Builds, but can only produce machine code, which an iPhone won't run |
+| `habitat-backend-wasm` | Builds, and selects the interpreter on iPhone |
 | `habitat-broker` | Doesn't build. The `keyring` library's Apple store refuses to compile for iPhone without its `protected` feature |
 
 The broker's result isn't a surprise. [Decision 0008](decisions/0008-flutter-phone-app.md) keeps the keystore in the Swift layer, so the phone build should leave the desktop keystore out, which is part of [#34](https://github.com/kashmithnisakya/habitat/issues/34).

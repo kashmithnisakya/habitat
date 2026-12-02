@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 getrandom = "0.4.3"
 habitat-core = { version = "0.0.0", path = "../core" }
-wasmtime = { version = "=50.0.1", default-features = false, features = ["component-model", "cranelift", "reexport-wasmparser", "runtime", "std"] }
+wasmtime = { version = "=50.0.1", default-features = false, features = ["component-model", "cranelift", "pulley", "reexport-wasmparser", "runtime", "std"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -22,3 +22,7 @@ wit-parser = "0.263.0"
 [[test]]
 name = "compile_cost_attacks"
 path = "../../tests/attacks/compile_cost.rs"
+
+[lints.rust]
+# Set when building, to run every test on the interpreter. See `Execution::for_this_device`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(habitat_interpreter)"] }
