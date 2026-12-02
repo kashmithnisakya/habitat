@@ -57,12 +57,15 @@ The plan is one [Flutter app](decisions/0008-flutter-phone-app.md) for Android a
 
 ## Request flow
 
-Example of a network request:
+Example of a network request, which takes two calls:
 
-1. The agent asks to fetch `api.github.com`.
-2. The broker checks the policy, then allows it, denies it or asks the user.
-3. If allowed, the core makes the request and adds any needed API key itself.
-4. The agent gets only the response, and the log records the action.
+1. The agent asks for access to `api.github.com`, and gives a reason.
+2. The broker checks the policy. A host that the agent's manifest doesn't list is denied without asking. Otherwise the user is asked, and the answer is saved as a grant.
+3. The agent fetches a URL on that host. The broker checks again, and refuses the fetch unless a grant covers the host. A fetch never asks the user.
+4. If it's allowed, the core makes the request itself.
+5. The agent gets only the response, and the log records each step.
+
+Using an AI model works the same way, and there the core also adds the API key to the request it makes. An agent's own fetch never carries a key from the vault.
 
 The agent never receives a socket, an API key or direct access to the host's file system.
 
