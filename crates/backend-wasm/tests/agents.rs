@@ -803,6 +803,20 @@ fn a_manifest_cant_raise_its_limits_above_the_hosts() {
     };
     let package = Package::new(GREEDY, file_agent_code().to_vec()).unwrap();
     let limits = host.limits_for(&package.manifest().limits());
+    assert_eq!(
+        limits,
+        RunLimits {
+            memory_bytes: 32 * MB,
+            run_time: Duration::from_secs(1),
+            disk_bytes: MB,
+        }
+    );
+    // For the checks on memory and disk, which keep the host's limits on those. The host's one
+    // second can run out first on the interpreter, before the agent has filled anything.
+    let unhurried = RunLimits {
+        run_time: roomy_limits().run_time,
+        ..limits
+    };
 
     within_a_minute(move || {
         let fixture = Fixture::file_agent();
@@ -813,7 +827,7 @@ fn a_manifest_cant_raise_its_limits_above_the_hosts() {
         );
         assert!(start.elapsed() < Duration::from_secs(10));
         assert_eq!(
-            fixture.run_limited("allocate-forever", &limits),
+            fixture.run_limited("allocate-forever", &unhurried),
             RunOutcome::MemoryLimit
         );
 
@@ -822,7 +836,7 @@ fn a_manifest_cant_raise_its_limits_above_the_hosts() {
         let outcome = fixture.agent.run(
             &Event::UserMessage(too_big),
             small_home,
-            &limits,
+            &unhurried,
             &StopSignal::default(),
             Box::new(DenyEverything),
         );
