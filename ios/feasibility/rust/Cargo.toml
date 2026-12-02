@@ -1,0 +1,32 @@
+# Throwaway library for the iPhone feasibility test. Not part of the main workspace.
+[package]
+name = "habitat-feasibility-ios"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "habitat_feasibility"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = ["compiler"]
+# Includes Cranelift, so that agents can be compiled on the device. Without it, the library holds
+# only the Pulley interpreter, and can only load Pulley bytecode that was compiled somewhere else.
+compiler = ["wasmtime/cranelift"]
+
+[dependencies]
+libc = "0.2"
+wasmtime = { version = "=50.0.1", default-features = false, features = ["component-model", "pulley", "runtime", "std"] }
+
+[build-dependencies]
+wasmtime = { version = "=50.0.1", default-features = false, features = ["component-model", "cranelift", "pulley", "runtime", "std"] }
+wat = "1"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+
+[workspace]

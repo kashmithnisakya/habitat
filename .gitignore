@@ -8,6 +8,9 @@ android/build/
 android/feasibility/build/
 android/local.properties
 
+# iPhone
+ios/feasibility/build/
+
 # Editors and OS
 .idea/
 .vscode/
