@@ -118,6 +118,13 @@ The core talks to a backend through two small traits in [`crates/core/src/backen
 
 The Wasmtime backend links only the [agent API](agent-api.md), and refuses to load a component that imports anything else, such as WASI sockets. It also refuses one that would [cost too much to compile](#resource-limits). Each run starts with a new instance, so nothing in memory carries over, even after a crash. A crash is reported as the kind of trap only, because a full error can hold names chosen by the agent.
 
+The backend runs an agent's code in one of two ways, and everything else about a run is the same:
+
+- **As machine code,** on computers and Android.
+- **On Wasmtime's [Pulley interpreter](https://docs.wasmtime.dev/examples-pulley.html),** on iPhone, which only runs machine code that Apple has signed. The code is compiled to bytecode in its place, and runs several times slower.
+
+[`Execution::for_this_device`](../crates/backend-wasm/src/lib.rs) chooses, and the backend refuses to use machine code on an iPhone, where trying it could end the app. Building with `--cfg habitat_interpreter` chooses the interpreter on any device, and CI runs every test that way as well, so the limits and the attack tests are checked on both. None of this has run on a real iPhone: see the [iPhone feasibility report](feasibility-iphone.md).
+
 Today the code is compiled every time it's loaded. Compiling once and saving the result comes later, as the [feasibility report](feasibility-android.md) recommends.
 
 ## Storage
@@ -164,6 +171,7 @@ These limits have gaps:
 - **The time limit depends on the device.** Everything else gives the same answer on every device, but a large package could compile in time on a Mac and not on a slow phone.
 - **None of this has been measured on a real phone.** [The figures](compile-costs.md) are from a Mac and an Android emulator, and the limits were chosen from those and from 21 real programs.
 - **The limits are tied to this version of Wasmtime.** They need measuring again after an upgrade.
+- **The limits on compiling were measured for machine code.** Code for the interpreter goes through the same checks, but what it costs to compile hasn't been measured.
 - **Host calls can't be interrupted.** Epoch interruption only stops WebAssembly code, so a call that blocks inside the host has to enforce its own time limit. Today's calls are short file operations, but the network and model gateways will have to do this.
 - **The host's own overhead isn't counted.** The limit covers the agent's memories and tables, not compiled code, Wasmtime's bookkeeping or the host's temporary copies of data passed through the API.
 
@@ -174,7 +182,7 @@ These limits have gaps:
 | macOS and Linux | Wasmtime | First targets for development. Apple silicon and Arm Linux are Tier 2 in Wasmtime |
 | Windows | Wasmtime | Tested on x86-64, which is Tier 1 in Wasmtime. Windows on Arm is Tier 3. Its safety measures are in [`platform.rs`](../crates/core/src/platform.rs), and what's weaker is in the [threat model](threat-model.md#known-weak-spots) |
 | Android | Wasmtime | [Tier 3](https://docs.wasmtime.dev/stability-tiers.html) in Wasmtime, which it describes as not production ready |
-| iPhone and iPad | Wasmtime's [Pulley interpreter](https://docs.wasmtime.dev/examples-pulley.html) | Android's Tier 3 caveat also applies, and Pulley is roughly 10x slower than native code |
+| iPhone and iPad | Wasmtime's [Pulley interpreter](https://docs.wasmtime.dev/examples-pulley.html), which the backend selects there | Tested on computers only. Android's Tier 3 caveat also applies, and Pulley is roughly 10x slower than native code |
 | Desktop microVM (later) | Second backend, possibly [libkrun](https://github.com/libkrun/libkrun) | The broker API has to work outside WebAssembly too |
 
 ## Biggest risks
