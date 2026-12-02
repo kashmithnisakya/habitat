@@ -27,6 +27,7 @@ Read these before making design changes:
 | `wit/` | The agent API |
 | `app/` | Flutter app for Android and iPhone, with its Kotlin and Swift layers |
 | `android/` | Android feasibility test |
+| `ios/` | iPhone feasibility test |
 | `examples/` | Sample agents |
 | `tests/attacks/` | Attack tests |
 

@@ -46,13 +46,13 @@ What it aims to guarantee, which [hasn't been reviewed from outside yet](docs/se
 |---|---|
 | Design | Drafted, and open to feedback |
 | Android feasibility test | Passing on an emulator, and not yet tested on a real phone |
-| iPhone and Flutter feasibility test | Not started: [we need to check that iPhone is possible](https://github.com/kashmithnisakya/habitat/issues/40) |
+| iPhone and Flutter feasibility test | Passing in a simulator, and not yet tested on a real iPhone or next to Flutter. [Apple's rules don't say whether it's allowed](docs/feasibility-iphone.md#app-store-rules) |
 | Core, broker and secrets on macOS, Linux and Windows | Working, from the command line. Using a real AI model needs your own API key, and hasn't been tried against the live service |
 | Attack tests and fuzzing | Running on every change. An outside review hasn't happened |
 | Windows | Runs, and every test runs on it in CI |
 | Phone app (Flutter) | Not started |
 
-Progress is tracked in the [roadmap issue](https://github.com/kashmithnisakya/habitat/issues/41). The next step is to run the Android feasibility test on a real phone. See the [draft feasibility report](docs/feasibility-android.md).
+Progress is tracked in the [roadmap issue](https://github.com/kashmithnisakya/habitat/issues/41). The next step is to run the feasibility tests on real phones. See the draft reports for [Android](docs/feasibility-android.md) and [iPhone](docs/feasibility-iphone.md).
 
 ## Documentation
 
@@ -63,6 +63,7 @@ Progress is tracked in the [roadmap issue](https://github.com/kashmithnisakya/ha
 - [Roadmap](docs/roadmap.md)
 - [Design decisions](docs/decisions/README.md)
 - [Android feasibility report (draft)](docs/feasibility-android.md)
+- [iPhone feasibility report (draft)](docs/feasibility-iphone.md)
 - [Agent API](docs/agent-api.md)
 - [Security review package](docs/security-review.md)
 - [Python agents, and what stops them](docs/python-agents.md)
@@ -81,6 +82,7 @@ crates/
 wit/                 # The agent-home API
 app/                 # Flutter app for Android and iPhone
 android/             # Android feasibility test
+ios/                 # iPhone feasibility test
 examples/            # Sample agents
 tests/attacks/       # Attack tests
 docs/                # Design documents

@@ -35,6 +35,6 @@ Support all five, with one agent API and one package format. A package holds onl
 - **Bad:** the home store has to be written and attacked separately for Windows, whose links, paths, permissions and locks all work differently.
 - **Bad:** CI takes longer, and each change has to pass on three operating systems.
 - **Bad:** a Tier 3 target gets less from Wasmtime, including no promise of security releases. That applies to Android and iPhone, and so to the two platforms where this matters most.
-- **Risk:** **iPhone may not be possible.** App Store rules on running downloaded code haven't been checked yet, and they could rule this out. If so, this decision needs replacing, and nothing here promises otherwise.
+- **Risk:** **iPhone may not be possible.** App Store rules on running downloaded code [have been read](../feasibility-iphone.md#app-store-rules), and they don't say whether agents that users install are allowed. Apple could still rule this out. If so, this decision needs replacing, and nothing here promises otherwise.
 
 Revisit this when the real phone test and #40 report back.
