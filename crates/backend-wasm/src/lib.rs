@@ -2,6 +2,9 @@
 //!
 //! Agents are untrusted, and they can only reach what's linked here, which is the agent API. Each
 //! run is limited in how much time and memory it can use, and so is compiling a package beforehand.
+//!
+//! An agent's code runs as machine code, or on Wasmtime's interpreter where a device won't run
+//! machine code that an app has compiled. See [`Execution`].
 
 #![forbid(unsafe_code)]
 
@@ -54,17 +57,74 @@ const COMPILE_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// 16 MB would let a few bytes of data ask for 16 MB of the host's memory while compiling.
 const SPARSE_MEMORY_IMAGE_BYTES: u64 = 1024 * 1024;
 
+/// Pulley's name for this device. Its bytecode depends on the size of a pointer and the order of
+/// bytes, so it has to match the device that runs it.
+const PULLEY_TARGET: &str = match (
+    cfg!(target_pointer_width = "64"),
+    cfg!(target_endian = "big"),
+) {
+    (true, false) => "pulley64",
+    (true, true) => "pulley64be",
+    (false, false) => "pulley32",
+    (false, true) => "pulley32be",
+};
+
+/// How an agent's code is run. The limits, the agent API and what counts as a valid package are
+/// the same either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Execution {
+    /// Compiled to machine code for this device's processor.
+    MachineCode,
+    /// Compiled to bytecode for Pulley, Wasmtime's interpreter. It's several times slower, but it
+    /// needs no executable memory, which an iPhone doesn't give to apps.
+    Interpreter,
+}
+
+impl Execution {
+    /// What [`WasmBackend::new`] uses. An iPhone only runs machine code that Apple has signed, and
+    /// it can end an app that tries anything else, so the interpreter is the only choice there.
+    ///
+    /// Building with `--cfg habitat_interpreter` chooses the interpreter on any device. That's how
+    /// the whole test suite runs on it, on computers that could run machine code.
+    pub fn for_this_device() -> Self {
+        if cfg!(any(target_os = "ios", habitat_interpreter)) {
+            Self::Interpreter
+        } else {
+            Self::MachineCode
+        }
+    }
+}
+
 /// Runs agents as WebAssembly components with Wasmtime.
 pub struct WasmBackend {
     engine: Engine,
     linker: Arc<Linker<HostState>>,
     limits: CompileLimits,
     compile_slot: Arc<CompileSlot>,
+    execution: Execution,
 }
 
 impl WasmBackend {
+    /// Runs agents in the way that suits this device.
     pub fn new() -> Result<Self, LoadError> {
+        Self::with_execution(Execution::for_this_device())
+    }
+
+    /// Runs agents in the given way. Machine code is refused on an iPhone, where trying it could
+    /// end the app.
+    pub fn with_execution(execution: Execution) -> Result<Self, LoadError> {
         let mut config = Config::new();
+        match execution {
+            Execution::MachineCode if cfg!(target_os = "ios") => {
+                return Err(LoadError::Internal(
+                    "this device doesn't run machine code that an app compiles".to_string(),
+                ));
+            }
+            Execution::MachineCode => {}
+            Execution::Interpreter => {
+                config.target(PULLEY_TARGET).map_err(internal)?;
+            }
+        }
         config.epoch_interruption(true);
         // A compile only takes up one core, because Wasmtime's `parallel-compilation` is left out.
         config.memory_guaranteed_dense_image_size(SPARSE_MEMORY_IMAGE_BYTES);
@@ -77,7 +137,13 @@ impl WasmBackend {
             linker: Arc::new(linker),
             limits: CompileLimits::default(),
             compile_slot: Arc::default(),
+            execution,
         })
+    }
+
+    /// How this runs agents' code.
+    pub fn execution(&self) -> Execution {
+        self.execution
     }
 
     /// Sets the limits for packages loaded from now on, in place of the defaults.
