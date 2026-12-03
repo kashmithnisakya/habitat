@@ -33,6 +33,7 @@ pub struct CompileLimits {
     pub memories: u64,
     pub table_entries: u64,
     pub canonical_functions: u64,
+    pub type_parts: u64,
     pub declarations: u64,
     pub declaration_bytes: u64,
     pub signature_values: u64,
@@ -58,6 +59,7 @@ impl Default for CompileLimits {
             memories: 16,
             table_entries: 1_000_000,
             canonical_functions: 2048,
+            type_parts: 100_000,
             declarations: 100_000,
             declaration_bytes: 8 * MB,
             signature_values: 1_000_000,
@@ -111,6 +113,11 @@ impl CompileLimits {
                 "canonical functions",
                 shape.canonical_functions,
                 self.canonical_functions,
+            ),
+            (
+                "parts in the types that are used",
+                shape.type_parts,
+                self.type_parts,
             ),
             ("declarations", shape.declarations, self.declarations),
             (
@@ -184,7 +191,7 @@ mod tests {
         fn(&mut CodeShape) -> &mut u64,
         &'static str,
     );
-    const LIMITS: [Limit; 16] = [
+    const LIMITS: [Limit; 17] = [
         (
             |l| &mut l.nested_components,
             |s| &mut s.nested_components,
@@ -233,6 +240,11 @@ mod tests {
             |l| &mut l.canonical_functions,
             |s| &mut s.canonical_functions,
             "canonical functions",
+        ),
+        (
+            |l| &mut l.type_parts,
+            |s| &mut s.type_parts,
+            "parts in the types",
         ),
         (
             |l| &mut l.declarations,

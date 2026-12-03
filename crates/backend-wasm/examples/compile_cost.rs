@@ -4,7 +4,7 @@
 //! <max MB> <case> <numbers...>`. Each case is built and then loaded in a process of its own, which
 //! is killed if it passes either maximum, so that a compile bomb can't take the machine down with
 //! it. The limits are off unless `HABITAT_COMPILE_LIMITS` is set. To see what a real core module
-//! holds, use `--shape <file>`. The results are in `docs/compile-costs.md`.
+//! or component holds, use `--shape <file>`. The results are in `docs/compile-costs.md`.
 
 #[path = "../../../tests/attacks/support/hostile_code.rs"]
 mod hostile_code;
@@ -26,9 +26,12 @@ const MANIFEST: &str = "[agent]\nname = \"compile-cost\"\nversion = \"0.1.0\"\n\
 const MB: usize = 1024 * 1024;
 
 fn build(case: &str, args: &[String]) -> Vec<u8> {
-    // A real core module from disk, to compare with.
+    // A real core module from disk, to compare with, or a whole component.
     if case == "file" {
         return component_holding(&fs::read(&args[0]).unwrap());
+    }
+    if case == "component" {
+        return fs::read(&args[0]).unwrap();
     }
     let args: Vec<usize> = args.iter().map(|arg| arg.parse().unwrap()).collect();
     let arg = |index: usize| args[index];
@@ -64,6 +67,9 @@ fn build(case: &str, args: &[String]) -> Vec<u8> {
         "instantiation_bomb" => instantiation_bomb(arg(0), arg(1)),
         "many_lowered_imports" => many_lowered_imports(arg(0) as u32),
         "many_adapters" => many_adapters(arg(0) as u32, arg(1) as u32),
+        "uses_of_a_large_type" => {
+            uses_of_a_large_type(arg(0), arg(1) as u32, arg(2) as u32, arg(3) as u32)
+        }
         other => panic!("unknown case {other}"),
     }
 }
@@ -91,6 +97,7 @@ fn load(path: &str) {
             memories: u64::MAX,
             table_entries: u64::MAX,
             canonical_functions: u64::MAX,
+            type_parts: u64::MAX,
             declarations: u64::MAX,
             declaration_bytes: u64::MAX,
             signature_values: u64::MAX,
@@ -188,7 +195,13 @@ fn main() {
         return load(&args[1]);
     }
     if args.first().map(String::as_str) == Some("--shape") {
-        let component = component_holding(&fs::read(&args[1]).unwrap());
+        // A component as it is, and a core module inside a component of its own.
+        let file = fs::read(&args[1]).unwrap();
+        let component = if file.get(4..8) == Some(&[0x0d, 0x00, 0x01, 0x00]) {
+            file
+        } else {
+            component_holding(&file)
+        };
         let start = Instant::now();
         let shape = CodeShape::of(&component);
         println!("{:.2} s to read: {shape:?}", start.elapsed().as_secs_f64());
