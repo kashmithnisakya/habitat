@@ -3,8 +3,9 @@
 //! Run it with `cargo run --release -p habitat-backend-wasm --example compile_cost -- <max seconds>
 //! <max MB> <case> <numbers...>`. Each case is built and then loaded in a process of its own, which
 //! is killed if it passes either maximum, so that a compile bomb can't take the machine down with
-//! it. The limits are off unless `HABITAT_COMPILE_LIMITS` is set. To see what a real core module
-//! or component holds, use `--shape <file>`. The results are in `docs/compile-costs.md`.
+//! it. The limits are off unless `HABITAT_COMPILE_LIMITS` is set, and setting `HABITAT_INTERPRETER`
+//! compiles for the interpreter on a device that would use machine code. To see what a real core
+//! module or component holds, use `--shape <file>`. The results are in `docs/compile-costs.md`.
 
 #[path = "../../../tests/attacks/support/hostile_code.rs"]
 mod hostile_code;
@@ -15,9 +16,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use habitat_backend_wasm::WasmBackend;
 use habitat_backend_wasm::code_shape::CodeShape;
 use habitat_backend_wasm::compile_limits::CompileLimits;
+use habitat_backend_wasm::{Execution, WasmBackend};
 use habitat_core::backend::Backend;
 use habitat_core::package::Package;
 use hostile_code::*;
@@ -74,11 +75,20 @@ fn build(case: &str, args: &[String]) -> Vec<u8> {
     }
 }
 
+/// What to compile for: what this device would use, or the interpreter if that's asked for.
+fn execution() -> Execution {
+    if env::var_os("HABITAT_INTERPRETER").is_some() {
+        Execution::Interpreter
+    } else {
+        Execution::for_this_device()
+    }
+}
+
 /// Runs in the child: loads a component from a file, and reports how long that took.
 fn load(path: &str) {
     let component = fs::read(path).unwrap();
     let package = Package::new(MANIFEST, component).unwrap();
-    let mut backend = WasmBackend::new().unwrap();
+    let mut backend = WasmBackend::with_execution(execution()).unwrap();
     // Without the limits unless asked for, to show what they're there to prevent.
     if env::var_os("HABITAT_COMPILE_LIMITS").is_none() {
         backend.set_compile_limits(CompileLimits {
@@ -181,8 +191,12 @@ fn measure(case: &str, args: &[String], max_seconds: u64, max_mb: usize) {
         .iter()
         .map(|arg| arg.rsplit('/').next().unwrap_or(arg))
         .collect();
+    let compiled_for = match execution() {
+        Execution::MachineCode => "machine code",
+        Execution::Interpreter => "the interpreter",
+    };
     println!(
-        "{case}({args}) file {bytes:.1} MB, peak {peak:.0} MB: {report} [{verdict}]",
+        "{case}({args}) file {bytes:.1} MB, for {compiled_for}, peak {peak:.0} MB: {report} [{verdict}]",
         args = args.join(", "),
         bytes = bytes as f64 / MB as f64,
         peak = peak_kb as f64 / 1024.0,
