@@ -88,9 +88,8 @@ The [feasibility README](../ios/feasibility/README.md#measurements) has the full
 
 Agent packages are untrusted, so loading precompiled code from them would break our [security rules](../AGENTS.md#security-rules). That rules out the third option unless Habitat runs a trusted builder.
 
-The backend already selects Pulley on iPhone, and every test in the workspace also runs on the interpreter in CI, including the attack tests. Two things still have to change in the real code:
+The backend already selects Pulley on iPhone, and every test in the workspace also runs on the interpreter in CI, including the attack tests. The limits on compiling hold for Pulley bytecode too: on a Mac, [compiling to it cost about the same](compile-costs.md#on-the-interpreter) as compiling to machine code. One thing still has to change in the real code:
 
-- **The limits on compiling have to be measured again.** [They were set](compile-costs.md) for machine code on one version of Wasmtime, and compiling to Pulley bytecode may cost a different amount.
 - **Saved bytecode needs protecting,** as on Android. The interpreter rejected machine code and a file that was cut short, but Wasmtime doesn't check the code inside a saved file.
 
 ## App Store rules
@@ -160,5 +159,5 @@ The broker's result isn't a surprise. [Decision 0008](decisions/0008-flutter-pho
 - [ ] Repeat the measurements on a real iPhone, including memory against the system's limit, and battery use.
 - [ ] Get an answer from Apple on whether agents that users install are allowed, and under which rule.
 - [ ] Run Wasmtime next to Flutter on a real iPhone and a real Android phone, and measure the memory it adds.
-- [ ] Measure the limits on compiling again for Pulley bytecode.
+- [x] Measure the limits on compiling again for Pulley bytecode. This was done [on a Mac](compile-costs.md#on-the-interpreter), and an iPhone would be slower.
 - [ ] Update this report with those results, and state the final decision.

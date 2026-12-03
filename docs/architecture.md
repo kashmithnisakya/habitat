@@ -174,7 +174,7 @@ These limits have gaps:
 - **The time limit depends on the device.** Everything else gives the same answer on every device, but a large package could compile in time on a Mac and not on a slow phone.
 - **None of this has been measured on a real phone.** [The figures](compile-costs.md) are from a Mac and an Android emulator, and the limits were chosen from those and from 21 real programs.
 - **The limits are tied to this version of Wasmtime.** They need measuring again after an upgrade.
-- **The limits on compiling were measured for machine code.** Code for the interpreter goes through the same checks, but what it costs to compile hasn't been measured.
+- **Compiling for the interpreter has only been measured on a Mac.** [It cost about the same](compile-costs.md#on-the-interpreter) as compiling to machine code there, so the limits are the same for both, but no iPhone has compiled anything.
 - **Host calls can't be interrupted.** Epoch interruption only stops WebAssembly code, so a call that blocks inside the host has to enforce its own time limit. Today's calls are short file operations, but the network and model gateways will have to do this.
 - **The host's own overhead isn't counted.** The limit covers the agent's memories and tables, not compiled code, Wasmtime's bookkeeping or the host's temporary copies of data passed through the API.
 

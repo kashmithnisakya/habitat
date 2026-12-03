@@ -18,7 +18,7 @@ To repeat a measurement, on any device that has `ps`, run this with a time limit
 cargo run --release -p habitat-backend-wasm --example compile_cost -- 300 4000 tiny_functions 100000
 ```
 
-The tool kills a run that goes over either limit, which the tables call the guard. Setting `HABITAT_COMPILE_LIMITS=1` turns the limits on. The hostile components are built by [`hostile_code.rs`](../tests/attacks/support/hostile_code.rs).
+The tool kills a run that goes over either limit, which the tables call the guard. Setting `HABITAT_COMPILE_LIMITS=1` turns the limits on. Setting `HABITAT_INTERPRETER=1` compiles for [the interpreter](#on-the-interpreter), and without it every figure is for machine code. The hostile components are built by [`hostile_code.rs`](../tests/attacks/support/hostile_code.rs).
 
 These numbers have some limits of their own:
 
@@ -126,6 +126,37 @@ So the most we've seen is about 2.2 GB, and about 76 s for one component. The fi
 
 A refused package costs almost nothing. The bombs above were refused in under 10 ms on the Mac, because reading stops at the first limit that's broken. Reading and checking all of CPython takes 0.03 s, compared with 2.5 s to compile it.
 
+## On the interpreter
+
+An iPhone won't run machine code that an app compiles, so the backend compiles to bytecode for [Wasmtime's interpreter](architecture.md#backends) there. These are the components from the last table, and two of our sample agents, compiled both ways on the Mac with the limits on. Each figure is the middle one of three runs. The two ways took turns, so that whatever else the Mac was doing affected both.
+
+| What the package holds | Machine code | Interpreter |
+|---|---|---|
+| All that can fit at once | 68.5 s, 1.3 GB | 68.1 s, 1.2 GB |
+| Plain arithmetic in functions of 512 KB | 48.0 s, 922 MB | 48.0 s, 944 MB |
+| Plain arithmetic in functions of 64 KB | 38.4 s, 504 MB | 38.4 s, 502 MB |
+| Plain arithmetic in one function | 1.7 s, 586 MB | 1.6 s, 581 MB |
+| 700 loops of 700 locals, nested 16 deep, in 1 function | 17.4 s, 485 MB | 17.4 s, 485 MB |
+| 350 loops of 350 locals, nested 16 deep, in 16 functions | 34.7 s, 209 MB | 34.9 s, 206 MB |
+| 99,000 of the smallest possible functions | 1.7 s, 535 MB | 1.7 s, 506 MB |
+| 99,000 exported functions | 4.4 s, 1.1 GB | 3.7 s, 1.0 GB |
+| 99,000 functions with long names | 1.8 s, 820 MB | 1.8 s, 819 MB |
+| 256 instances of a module with 15,000 imports | 1.0 s, 286 MB | 1.0 s, 287 MB |
+| 490 functions of 1,000 parameters and results, listed in a table | 6.7 s, 35 MB | 7.8 s, 48 MB |
+| 900 function types of 1,000 parameters | 7.7 s, 126 MB | 7.6 s, 115 MB |
+| 7 instance types of 100,000 functions | 6.8 s, 263 MB | 6.6 s, 235 MB |
+| 760 adapters for a tuple of tuples, nested 5 deep | 0.1 s, 26 MB | 0.1 s, 26 MB |
+| 8 imports of a function that takes a choice between 10,000 names | 0.0 s, 1 MB | 0.0 s, 2 MB |
+| A data segment | 0.1 s, 514 MB | 0.0 s, 430 MB |
+| The file agent, which is real code | 0.04 s, 16 MB | 0.04 s, 18 MB |
+| The research helper, which is real code | 0.07 s, 17 MB | 0.08 s, 17 MB |
+
+Compiling for the interpreter costs about the same as compiling to machine code, in time and in memory. The same compiler does both, and only its last step differs. The largest difference was in glue code for functions with many parameters, which took 16% longer and 13 MB more for the interpreter.
+
+So the limits are the same for both, and so is the worst case. Adding glue code, large types and adapters to the first row, as above, gives about 83 s for machine code and 84 s for the interpreter. The machine code figures were measured again for this table, on a different day from the one above, which is why the two don't match exactly.
+
+This doesn't say how long an iPhone takes. It's a Mac doing the compiling that an iPhone would do, and a phone is slower. It also isn't about running the code, which is several times slower on the interpreter, as [the iPhone report](feasibility-iphone.md) measures.
+
 ## Cranelift settings
 
 We also tried Cranelift's settings on the worst shapes, without our limits. All are on the Mac:
@@ -152,6 +183,7 @@ Two settings did change. The image for a memory that's mostly empty is limited t
 - **The time limit depends on the device.** A package near these limits could compile in time on a Mac and not on a slow phone, so it wouldn't work everywhere.
 - **The compiler's panics aren't tested.** A panic while compiling is reported as invalid code, and frees the slot, but we found no input that causes one, so only the freeing is tested.
 - **The limits are tied to this version of Wasmtime.** They need measuring again after an upgrade.
+- **No iPhone has compiled anything.** The interpreter's figures are from a Mac, like the rest.
 - **Only the uses of a type that we know about are counted.** The limit on parts of types covers the places where we found Wasmtime going through a type again. It may do the same somewhere we haven't looked.
 - **A compile runs on every load.** So these costs are paid every time, until [compiling once and saving the result](feasibility-android.md) is built.
 - **The limits are per backend.** A host should use one `WasmBackend`, because two could compile at once.

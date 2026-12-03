@@ -87,7 +87,7 @@ These are all the ones we know about.
 **Platforms**
 - **Nothing has run on a real phone,** or on a Windows machine other than a CI runner.
 - **Wasmtime's Android and iPhone targets are Tier 3,** which it describes as not production ready, with no promise of security releases.
-- **Limits on compiling were measured on one version of Wasmtime,** and need measuring again after an upgrade. They were measured for machine code, and not for the interpreter's bytecode.
+- **Limits on compiling were measured on one version of Wasmtime,** and need measuring again after an upgrade. They were measured for machine code and for the interpreter's bytecode, which cost about the same to compile, but never on a real phone.
 - **The interpreter has only run on computers.** It's what an iPhone would use, and every test passes on it, but none of that was on an iPhone.
 
 ## Results so far
