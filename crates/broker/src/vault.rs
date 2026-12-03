@@ -126,11 +126,14 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// The keychain on a Mac, Credential Manager on Windows and the Secret Service on Linux.
-#[cfg(not(target_os = "android"))]
+///
+/// It isn't built for a phone. A phone's keystore is reached from the app's Kotlin or Swift, so
+/// the app has to provide a [`SecretStore`] of its own, and until it does there are no secrets.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[derive(Debug, Default)]
 pub struct OsKeystore;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl OsKeystore {
     const SERVICE: &'static str = "habitat";
 
@@ -139,7 +142,7 @@ impl OsKeystore {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl SecretStore for OsKeystore {
     fn put(&self, name: &str, value: &SecretValue) -> Result<(), VaultError> {
         Self::entry(name)?
@@ -713,7 +716,7 @@ pub(crate) mod tests {
     }
 
     /// Run on the real keystore in CI, where it's safe to add to it.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[test]
     #[ignore = "uses the real keystore"]
     fn real_keystore_round_trip() {

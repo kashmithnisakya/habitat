@@ -17,7 +17,9 @@ zeroize = "1"
 # Exact, because the parts that let this control name lookups have no stability promise.
 ureq = { version = "=3.5.1", default-features = false, features = ["rustls"] }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# The desktop keystores. A phone's keystore is reached from the app, and this library's Apple
+# store won't build for an iPhone as it's set up here.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 keyring = "4.2.0"
 
 [dev-dependencies]

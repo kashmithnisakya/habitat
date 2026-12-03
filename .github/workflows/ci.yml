@@ -46,6 +46,37 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: cargo test --workspace --no-fail-fast
 
+  phones:
+    name: Build for ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: iPhone
+            os: macos-latest
+            target: aarch64-apple-ios
+          - name: Android
+            os: ubuntu-latest
+            target: aarch64-linux-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: ${{ matrix.target }}
+      # Some of what the broker depends on is written in C, which needs Android's own compiler.
+      # The API level is the one that the feasibility test uses.
+      - name: Use the Android compiler
+        if: matrix.name == 'Android'
+        run: |
+          tools="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC_aarch64_linux_android=$tools/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$tools/llvm-ar" >> "$GITHUB_ENV"
+      # The crates that the phone app is built on. Nothing runs here, as there's no phone to run
+      # it on. This only keeps them building for one.
+      - run: cargo clippy -p habitat-core -p habitat-broker -p habitat-backend-wasm --target ${{ matrix.target }} -- -D warnings
+
   windows-getting-started:
     name: Getting started on Windows
     runs-on: windows-latest
