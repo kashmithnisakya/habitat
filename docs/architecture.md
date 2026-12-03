@@ -170,7 +170,7 @@ Each limit comes from the agent's manifest, up to a maximum set by the host, so 
 These limits have gaps:
 
 - **Memory isn't enforced while compiling.** The limits on code are what keeps memory down, and nothing stops a compile that uses more than expected. The most we've measured within the limits is about 2.2 GB on a Mac and 1.3 GB on an emulator, which could get the app stopped on a low-end phone. A kind of bomb that we haven't found could use more. Only compiling in a separate process would fix this.
-- **An abandoned compile keeps running.** After the time limit, it keeps using one core until it ends, and other packages have to wait for it. Within the limits, a compile takes up to about 95 seconds on a Mac, and could take several times that on a phone.
+- **An abandoned compile keeps running.** After the time limit, it keeps using one core until it ends, and other packages have to wait for it. Within the limits, a compile takes up to about 91 seconds on a Mac, and could take several times that on a phone.
 - **The time limit depends on the device.** Everything else gives the same answer on every device, but a large package could compile in time on a Mac and not on a slow phone.
 - **None of this has been measured on a real phone.** [The figures](compile-costs.md) are from a Mac and an Android emulator, and the limits were chosen from those and from 21 real programs.
 - **The limits are tied to this version of Wasmtime.** They need measuring again after an upgrade.

@@ -223,6 +223,21 @@ fn many_adapters_are_refused() {
 }
 
 #[test]
+fn a_large_type_that_is_used_many_times_is_refused() {
+    let reason = "parts in the types";
+    // 3 choices between 10,000 names each, which Wasmtime would go through once for every use:
+    // as the type of an imported function, as an export, and in an instance made from exports.
+    for how in 0..3 {
+        let code = uses_of_a_large_type(how, 4, 3, 10_000);
+        assert!(code.len() < 128 * 1024, "{}", code.len());
+        assert_refused(code, reason);
+    }
+    // The same for the functions that join two modules, with a type that doubles at each level,
+    // so that it takes 14 lines to write down and holds 16,384 numbers.
+    assert_refused(many_adapters(8, 14), reason);
+}
+
+#[test]
 fn many_declarations_are_refused() {
     assert_refused(many_declarations(40_000), "declarations");
 }

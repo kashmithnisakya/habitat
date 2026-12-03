@@ -192,6 +192,7 @@ fn the_sample_agent_is_far_within_the_compile_limits() {
         memories: limits.memories / 4,
         table_entries: limits.table_entries / 4,
         canonical_functions: limits.canonical_functions / 4,
+        type_parts: limits.type_parts / 4,
         declarations: limits.declarations / 4,
         declaration_bytes: limits.declaration_bytes / 4,
         signature_values: limits.signature_values / 4,

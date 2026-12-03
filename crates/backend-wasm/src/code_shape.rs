@@ -3,11 +3,37 @@
 //! This reads a package's code as untrusted input, so it uses the same parser and validator that
 //! Wasmtime goes on to use, which means the two can't disagree about what the bytes hold.
 
-use wasmtime::wasmparser::{
-    BinaryReaderError, BlockType, CompositeInnerType, FuncValidatorAllocations, FunctionBody,
-    Operator, Parser, Payload, ValidPayload, Validator, ValidatorResources, WasmFeatures,
-    WasmModuleResources,
+use std::collections::HashMap;
+
+use wasmtime::wasmparser::component_types::{
+    ComponentAnyTypeId, ComponentCoreModuleTypeId, ComponentCoreTypeId, ComponentDefinedType,
+    ComponentDefinedTypeId, ComponentEntityType, ComponentFuncTypeId, ComponentInstanceTypeId,
+    ComponentTypeId, ComponentValType,
 };
+use wasmtime::wasmparser::types::TypesRef;
+use wasmtime::wasmparser::{
+    self, BinaryReaderError, BlockType, CanonicalFunction, ComponentExternalKind,
+    ComponentInstance, ComponentTypeRef, CompositeInnerType, FuncValidatorAllocations,
+    FunctionBody, Operator, Parser, Payload, TypeBounds, ValidPayload, Validator,
+    ValidatorResources, WasmFeatures, WasmModuleResources,
+};
+
+/// A type that has parts of its own. See `type_parts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum TypeId {
+    Value(ComponentDefinedTypeId),
+    Func(ComponentFuncTypeId),
+    Instance(ComponentInstanceTypeId),
+    Component(ComponentTypeId),
+    Module(ComponentCoreModuleTypeId),
+}
+
+/// What a type holds, or what a component puts to use: a type with parts of its own, or nothing
+/// more than a single part, such as a number or a handle to a resource.
+type Held = Option<TypeId>;
+
+/// How many parts each type has, for those worked out so far.
+type KnownParts = HashMap<TypeId, u64>;
 
 /// What a component holds, as far as compiling it is concerned.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -41,6 +67,10 @@ pub struct CodeShape {
     pub table_entries: u64,
     /// Functions moved between the component and module layers, which each need generated code.
     pub canonical_functions: u64,
+    /// The parts of the types that are put to use, such as each field of a record, each case of
+    /// a variant and each function of an instance. A type counts in full every time it's used
+    /// and for every place it appears in, because Wasmtime goes through all of it each time.
+    pub type_parts: u64,
     /// Types, imports, exports, instances and the like, of which there can be very many.
     pub declarations: u64,
     /// The size of all of those. A single declaration can be very large, such as the type of an
@@ -66,6 +96,7 @@ impl CodeShape {
         let mut shape = Self::default();
         let mut validator = Validator::new_with_features(WasmFeatures::all());
         let mut allocations = FuncValidatorAllocations::default();
+        let mut known_parts = KnownParts::new();
         for payload in Parser::new(0).parse_all(component) {
             let payload = payload?;
             // Before anything spends time on what this part of the component holds.
@@ -77,9 +108,13 @@ impl CodeShape {
                 let mut function = function.into_validator(allocations);
                 shape.read_function(&mut function, &body)?;
                 allocations = function.into_allocations();
-                if !keep_going(&shape) {
-                    return Ok(shape);
-                }
+            } else {
+                // Only now that the validator has checked this part, which is what makes sure
+                // that its indexes are in range.
+                shape.count_types_in_use(&payload, validator.types(0), &mut known_parts)?;
+            }
+            if !keep_going(&shape) {
+                return Ok(shape);
             }
         }
         Ok(shape)
@@ -161,6 +196,92 @@ impl CodeShape {
         self.declarations += u64::from(declarations);
         self.declaration_bytes += range.end - range.start;
         Ok(())
+    }
+
+    /// Adds up the types that one part of a component puts to use. Wasmtime converts the type of
+    /// every import, export, instance and canonical function to a form of its own, and goes
+    /// through the whole type each time, however often it's seen that type before and however
+    /// little the type took to write down.
+    fn count_types_in_use(
+        &mut self,
+        payload: &Payload<'_>,
+        types: Option<TypesRef<'_>>,
+        known: &mut KnownParts,
+    ) -> Result<(), BinaryReaderError> {
+        match payload {
+            Payload::ComponentImportSection(section) => {
+                for import in section.clone() {
+                    let ty = import?.ty;
+                    self.add_type_in_use(types, |types| referenced_type(types, ty), known);
+                }
+            }
+            Payload::ComponentExportSection(section) => {
+                for export in section.clone() {
+                    let export = export?;
+                    let find = |types| item_type(types, export.kind, export.index);
+                    self.add_type_in_use(types, find, known);
+                }
+            }
+            Payload::ComponentInstanceSection(section) => {
+                // The instances that this section made are the last ones the validator has.
+                let made = section.count();
+                for (position, instance) in section.clone().into_iter().enumerate() {
+                    let from_the_end = made.saturating_sub(position as u32);
+                    let instance_type = |types: TypesRef<'_>| {
+                        let index = types.component_instance_count().checked_sub(from_the_end)?;
+                        Some(Some(TypeId::Instance(types.component_instance_at(index))))
+                    };
+                    self.add_type_in_use(types, instance_type, known);
+                    match instance? {
+                        // Wasmtime converts the instance as a whole, and then each type that
+                        // the instance holds once more.
+                        ComponentInstance::FromExports(_) => {
+                            self.add_type_in_use(types, instance_type, known);
+                        }
+                        ComponentInstance::Instantiate { args, .. } => {
+                            for arg in args.iter() {
+                                let find = |types| item_type(types, arg.kind, arg.index);
+                                self.add_type_in_use(types, find, known);
+                            }
+                        }
+                    }
+                }
+            }
+            Payload::ComponentCanonicalSection(section) => {
+                for function in section.clone() {
+                    match function? {
+                        CanonicalFunction::Lift { type_index, .. } => {
+                            self.add_type_in_use(types, |types| type_at(types, type_index), known);
+                        }
+                        CanonicalFunction::Lower { func_index, .. } => {
+                            let find =
+                                |types| item_type(types, ComponentExternalKind::Func, func_index);
+                            self.add_type_in_use(types, find, known);
+                        }
+                        // The rest either move no values, or belong to features that Wasmtime
+                        // has turned off, so it refuses them.
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Counts one use of a type. The validator has accepted whatever uses it, so the type should
+    /// always be found. If it isn't, there's nothing to go on, and that counts as too much.
+    fn add_type_in_use<'a>(
+        &mut self,
+        types: Option<TypesRef<'a>>,
+        find: impl FnOnce(TypesRef<'a>) -> Option<Held>,
+        known: &mut KnownParts,
+    ) {
+        let parts = match types.and_then(|types| Some((types, find(types)?))) {
+            Some((types, held)) => type_parts(types, held, known),
+            None => u64::MAX,
+        };
+        self.type_parts = self.type_parts.saturating_add(parts);
     }
 
     /// Checks one function, and notes how much work it would make for the compiler.
@@ -256,6 +377,186 @@ impl CodeShape {
         self.most_branch_points = self.most_branch_points.max(branch_points);
         self.most_block_values = self.most_block_values.max(block_values);
         Ok(())
+    }
+}
+
+fn held_value(ty: &ComponentValType) -> Held {
+    match ty {
+        ComponentValType::Primitive(_) => None,
+        ComponentValType::Type(id) => Some(TypeId::Value(*id)),
+    }
+}
+
+fn held_type(ty: ComponentAnyTypeId) -> Held {
+    match ty {
+        ComponentAnyTypeId::Resource(_) => None,
+        ComponentAnyTypeId::Defined(id) => Some(TypeId::Value(id)),
+        ComponentAnyTypeId::Func(id) => Some(TypeId::Func(id)),
+        ComponentAnyTypeId::Instance(id) => Some(TypeId::Instance(id)),
+        ComponentAnyTypeId::Component(id) => Some(TypeId::Component(id)),
+    }
+}
+
+fn held_entity(ty: &ComponentEntityType) -> Held {
+    match ty {
+        ComponentEntityType::Module(id) => Some(TypeId::Module(*id)),
+        ComponentEntityType::Func(id) => Some(TypeId::Func(*id)),
+        ComponentEntityType::Value(ty) => held_value(ty),
+        // The one that Wasmtime converts.
+        ComponentEntityType::Type { created, .. } => held_type(*created),
+        ComponentEntityType::Instance(id) => Some(TypeId::Instance(*id)),
+        ComponentEntityType::Component(id) => Some(TypeId::Component(*id)),
+    }
+}
+
+/// The type at an index in a component's list of types, if there is one.
+fn type_at(types: TypesRef<'_>, index: u32) -> Option<Held> {
+    (index < types.component_type_count()).then(|| held_type(types.component_any_type_at(index)))
+}
+
+/// The type that an import refers to.
+fn referenced_type(types: TypesRef<'_>, ty: ComponentTypeRef) -> Option<Held> {
+    match ty {
+        ComponentTypeRef::Module(index) => {
+            if index >= types.core_type_count_in_component() {
+                return None;
+            }
+            match types.core_type_at_in_component(index) {
+                ComponentCoreTypeId::Module(id) => Some(Some(TypeId::Module(id))),
+                ComponentCoreTypeId::Sub(_) => None,
+            }
+        }
+        ComponentTypeRef::Func(index)
+        | ComponentTypeRef::Instance(index)
+        | ComponentTypeRef::Component(index)
+        | ComponentTypeRef::Type(TypeBounds::Eq(index))
+        | ComponentTypeRef::Value(wasmparser::ComponentValType::Type(index)) => {
+            type_at(types, index)
+        }
+        ComponentTypeRef::Type(TypeBounds::SubResource)
+        | ComponentTypeRef::Value(wasmparser::ComponentValType::Primitive(_)) => Some(None),
+    }
+}
+
+/// The type of something that a component already has, such as its third function.
+fn item_type(types: TypesRef<'_>, kind: ComponentExternalKind, index: u32) -> Option<Held> {
+    match kind {
+        ComponentExternalKind::Module => {
+            (index < types.module_count()).then(|| Some(TypeId::Module(types.module_at(index))))
+        }
+        ComponentExternalKind::Func => (index < types.component_function_count())
+            .then(|| Some(TypeId::Func(types.component_function_at(index)))),
+        ComponentExternalKind::Value => {
+            (index < types.value_count()).then(|| held_value(&types.value_at(index)))
+        }
+        ComponentExternalKind::Type => type_at(types, index),
+        ComponentExternalKind::Instance => (index < types.component_instance_count())
+            .then(|| Some(TypeId::Instance(types.component_instance_at(index)))),
+        ComponentExternalKind::Component => (index < types.component_count())
+            .then(|| Some(TypeId::Component(types.component_at(index)))),
+    }
+}
+
+/// How many parts a type has, counting a type inside it once for each place it appears.
+///
+/// A few bytes can describe a very large type by using a smaller one many times, so this works
+/// out each type once and remembers it. It also keeps its own list of what's left to do, because
+/// types can be nested far deeper than the stack would allow.
+fn type_parts(types: TypesRef<'_>, ty: Held, known: &mut KnownParts) -> u64 {
+    let Some(whole) = ty else {
+        return 1;
+    };
+    let mut unfinished = vec![whole];
+    while let Some(&id) = unfinished.last() {
+        if known.contains_key(&id) {
+            unfinished.pop();
+            continue;
+        }
+        let (mut parts, inside) = parts_of(types, id);
+        let waiting_for = unfinished.len();
+        for (held, times) in inside {
+            let each = match held {
+                None => 1,
+                Some(inner) => match known.get(&inner) {
+                    Some(parts) => *parts,
+                    // A type can only hold ones that were made before it, so this ends.
+                    None => {
+                        unfinished.push(inner);
+                        continue;
+                    }
+                },
+            };
+            parts = parts.saturating_add(each.saturating_mul(times));
+        }
+        if unfinished.len() == waiting_for {
+            known.insert(id, parts);
+            unfinished.pop();
+        }
+    }
+    known.get(&whole).copied().unwrap_or(u64::MAX)
+}
+
+/// A type's own parts, which are itself and each name in it, and what it holds with how many
+/// times each is there.
+fn parts_of(types: TypesRef<'_>, id: TypeId) -> (u64, Vec<(Held, u64)>) {
+    let value = |ty: &ComponentValType| (held_value(ty), 1);
+    let entity = |ty: &ComponentEntityType| (held_entity(ty), 1);
+    let with_names = |names: usize| 1 + names as u64;
+    match id {
+        TypeId::Value(id) => match &types[id] {
+            ComponentDefinedType::Primitive(_)
+            | ComponentDefinedType::Own(_)
+            | ComponentDefinedType::Borrow(_) => (1, Vec::new()),
+            ComponentDefinedType::Flags(names) | ComponentDefinedType::Enum(names) => {
+                (with_names(names.len()), Vec::new())
+            }
+            ComponentDefinedType::Record(record) => (
+                with_names(record.fields.len()),
+                record.fields.values().map(value).collect(),
+            ),
+            ComponentDefinedType::Variant(variant) => {
+                let payloads = variant.cases.values().filter_map(|case| case.ty.as_ref());
+                (
+                    with_names(variant.cases.len()),
+                    payloads.map(value).collect(),
+                )
+            }
+            ComponentDefinedType::Tuple(tuple) => (1, tuple.types.iter().map(value).collect()),
+            ComponentDefinedType::List { element, .. } => (1, vec![value(element)]),
+            ComponentDefinedType::FixedLengthList {
+                element, length, ..
+            } => (1, vec![(held_value(element), u64::from(*length))]),
+            ComponentDefinedType::Map { key, value: of, .. } => (1, vec![value(key), value(of)]),
+            ComponentDefinedType::Option { ty, .. } => (1, vec![value(ty)]),
+            ComponentDefinedType::Result { ok, err, .. } => {
+                (1, ok.iter().chain(err).map(value).collect())
+            }
+            ComponentDefinedType::Future { ty, .. } | ComponentDefinedType::Stream { ty, .. } => {
+                (1, ty.iter().map(value).collect())
+            }
+        },
+        TypeId::Func(id) => {
+            let ty = &types[id];
+            let values = ty.params.iter().map(|(_, ty)| ty).chain(&ty.result);
+            (with_names(ty.params.len()), values.map(value).collect())
+        }
+        TypeId::Instance(id) => {
+            let exports = &types[id].exports;
+            let items = exports.values().map(|item| entity(&item.ty));
+            (with_names(exports.len()), items.collect())
+        }
+        TypeId::Component(id) => {
+            let ty = &types[id];
+            let items = ty.imports.values().chain(ty.exports.values());
+            (
+                with_names(ty.imports.len() + ty.exports.len()),
+                items.map(|item| entity(&item.ty)).collect(),
+            )
+        }
+        TypeId::Module(id) => {
+            let ty = &types[id];
+            (with_names(ty.imports.len() + ty.exports.len()), Vec::new())
+        }
     }
 }
 
@@ -446,6 +747,86 @@ mod tests {
         // 2 instances of modules, a type, an import, a core type, an instance of a component, an
         // alias and an export, and the module's own global and export.
         assert_eq!(shape.declarations, 2 + 1 + 1 + 1 + 1 + 1 + 1 + 2);
+    }
+
+    fn shape_of_component(body: &str) -> CodeShape {
+        let code = wat::parse_str(format!("(component {body})")).unwrap();
+        CodeShape::of(&code).unwrap()
+    }
+
+    #[test]
+    fn a_type_counts_in_full_each_time_it_is_used() {
+        let shape = shape_of_component(
+            r#"(type $pair (tuple u32 u32))
+               (type $both (tuple $pair $pair))
+               (type $f (func (param "a" $both) (result u32)))
+               (import "f" (func $f (type $f)))
+               (core func (canon lower (func $f)))"#,
+        );
+        // A pair is itself and 2 numbers, so both pairs together come to 7. The function is
+        // itself, its parameter's name, those 7 and its result. It's imported, then lowered.
+        assert_eq!(shape.type_parts, 2 * (1 + 1 + 7 + 1));
+    }
+
+    #[test]
+    fn a_type_that_is_only_declared_is_not_counted() {
+        let shape = shape_of_component(r#"(type (tuple u32 u32)) (type (func (param "a" 0)))"#);
+        assert_eq!(shape.type_parts, 0);
+    }
+
+    #[test]
+    fn every_kind_of_type_has_its_parts_counted() {
+        let shape = shape_of_component(
+            r#"(type $e (enum "a" "b" "c"))
+               (export $e2 "e" (type $e))
+               (type $r (record (field "x" u32) (field "y" $e2)))
+               (export $r2 "r" (type $r))
+               (type $v (variant (case "n") (case "s" string) (case "r" $r2)))
+               (export "v" (type $v))
+               (type $f (flags "a" "b"))
+               (export "f" (type $f))
+               (type $o (option (list (result u32 (error string)))))
+               (export "o" (type $o))"#,
+        );
+        // The enum is itself and 3 names. The record is itself, 2 names, a number and the enum.
+        // The variant is itself, 3 names, a string and the record. The flags are themselves and
+        // 2 names. The last is an option, a list, a result and the 2 things in the result.
+        assert_eq!(shape.type_parts, 4 + (3 + 1 + 4) + (4 + 1 + 8) + 3 + 5);
+    }
+
+    #[test]
+    fn what_an_imported_instance_holds_is_counted() {
+        let shape = shape_of_component(
+            r#"(import "i" (instance
+                 (export "f" (func (param "a" u32) (param "b" u32)))
+                 (export "g" (func))))"#,
+        );
+        // The instance and its 2 names, a function with 2 named numbers, and a function.
+        assert_eq!(shape.type_parts, (1 + 2) + (1 + 2 + 2) + 1);
+    }
+
+    #[test]
+    fn an_instance_made_from_exports_is_counted_twice() {
+        let shape = shape_of_component(
+            r#"(type $t (tuple u32 u32 u32))
+               (instance (export "t" (type $t)))"#,
+        );
+        // The instance, its name and a tuple of 3. Wasmtime converts the instance, and then each
+        // type in it once more, which this allows for by counting all of it again.
+        assert_eq!(shape.type_parts, 2 * (1 + 1 + 4));
+    }
+
+    #[test]
+    fn a_type_that_doubles_with_each_level_is_counted_in_full() {
+        // 18 levels take 18 lines to write down, and hold 2^18 numbers.
+        let mut body = String::from("(type (tuple u32 u32))");
+        for level in 0..17 {
+            body.push_str(&format!("(type (tuple {level} {level}))"));
+        }
+        body.push_str(r#"(type $f (func (param "a" 17))) (import "f" (func (type $f)))"#);
+        let shape = shape_of_component(&body);
+        // Those numbers, the 2^18 - 1 tuples that hold them, the function and a name.
+        assert_eq!(shape.type_parts, (1 << 19) - 1 + 2);
     }
 
     #[test]

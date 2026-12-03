@@ -7,11 +7,12 @@
 #![allow(dead_code)]
 
 use wasm_encoder::{
-    BlockType, CodeSection, ComponentBuilder, ComponentTypeRef, ComponentValType, ConstExpr,
-    CustomSection, DataSection, ElementMode, ElementSection, Elements, EntityType, ExportKind,
-    ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
-    InstanceType, MemorySection, MemoryType, Module, ModuleArg, NameMap, NameSection,
-    PrimitiveValType, RefType, TableSection, TableType, TypeSection, ValType,
+    BlockType, CodeSection, ComponentBuilder, ComponentExportKind, ComponentTypeRef,
+    ComponentValType, ConstExpr, CustomSection, DataSection, ElementMode, ElementSection, Elements,
+    EntityType, ExportKind, ExportSection, Function, FunctionSection, GlobalSection, GlobalType,
+    ImportSection, InstanceType, MemorySection, MemoryType, Module, ModuleArg, NameMap,
+    NameSection, PrimitiveValType, RefType, TableSection, TableType, TypeBounds, TypeSection,
+    ValType,
 };
 
 /// The most code that a function can have, which is a limit of Wasmtime's parser.
@@ -861,5 +862,41 @@ pub fn many_adapters(count: u32, depth: u32) -> Vec<u8> {
             .map(|(name, func)| (name.as_str(), ExportKind::Func, *func)),
     );
     component.core_instantiate(None, user, [("a", ModuleArg::Instance(args))]);
+    component.finish()
+}
+
+/// A large type that's put to use many times. It's `groups` choices in a row, each between `cases`
+/// names, and it takes only a few bytes more to write down than one choice does. Wasmtime goes
+/// through all of it each time it's used: as the type of a function that's imported (0), as an
+/// export (1), or in an instance made from exports (2).
+pub fn uses_of_a_large_type(how: usize, count: u32, groups: u32, cases: u32) -> Vec<u8> {
+    let mut component = ComponentBuilder::default();
+    let names: Vec<String> = (0..cases).map(|case| format!("c{case}")).collect();
+    let (choice, encoder) = component.type_defined(None);
+    encoder.enum_type(names.iter().map(String::as_str));
+    // A choice needs a name before the type of something imported can use it.
+    let choice = component.import("choice", ComponentTypeRef::Type(TypeBounds::Eq(choice)));
+    let (large, encoder) = component.type_defined(None);
+    encoder.tuple(vec![ComponentValType::Type(choice); groups as usize]);
+    let (function, mut encoder) = component.type_function(None);
+    encoder
+        .params([("a", ComponentValType::Type(large))])
+        .result(None);
+
+    for index in 0..count {
+        let name = format!("n{index}");
+        match how {
+            0 => {
+                component.import(&name, ComponentTypeRef::Func(function));
+            }
+            1 => {
+                component.export(&name, ComponentExportKind::Type, large, None);
+            }
+            _ => {
+                let exports = [(name.as_str(), ComponentExportKind::Type, large)];
+                component.instantiate_exports(None, exports);
+            }
+        }
+    }
     component.finish()
 }

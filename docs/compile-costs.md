@@ -39,6 +39,9 @@ Without limits, file size says little about the cost. These are all on the Mac:
 | 10 modules of 10 memories, with 2 bytes of data 16 MB apart in each | 2 KB | | Over 3 GB (guard) |
 | 100 modules of 100 tables, each of 1 million entries with one set | 0.1 MB | | Over 3 GB (guard) |
 | 10,000 functions of 1,000 parameters and results, listed in a table | 0.1 MB | 142 s | 1.1 GB |
+| One import of a function that takes 10,000 choices between 10,000 names | 0.1 MB | 13 s | 11 MB |
+| 1,000 imports of a function that takes 99 choices between 10,000 names | 0.1 MB | 135 s | 11 MB |
+| 1,000 adapters for a tuple of tuples, nested 18 deep | 0.1 MB | 37 s | 32 MB |
 | 4,000 instances of a module with 10,000 imports | 0.2 MB | 10 s | 2.8 GB |
 | 100,000 blocks in a row, each with a result | 0.6 MB | 2.5 s | 5.2 GB |
 | 1,400 loops of 1,400 locals, nested 8 deep | 2.1 MB | 67 s | 1.7 GB |
@@ -55,6 +58,7 @@ The bombs come from a few causes:
 - **Multiplication.** Each level of nested components multiplies the instances, because Wasmtime works out every instance when it compiles. Locals times branches, and instances times imports, also multiply.
 - **Costs that grow with the square.** Some of the compiler's work grows much faster than the size of a function.
 - **Work that isn't in the file.** A few bytes can ask for a memory image or a table to be laid out in advance, or for glue code to be generated.
+- **Types that are gone through again at each use.** Wasmtime converts the type of every import, export, instance and canonical function to a form of its own, and it doesn't remember the types it has already converted. A type can be very large and still take few bytes to write down, so the cost is the size of the type times the number of times it's used. One import took 13 s, and 1,000 imports of a smaller type took 135 s, each from a 0.1 MB file. We stopped measuring there, but nothing in the other limits stops a file of that size from asking for thousands of times as much.
 
 ## Real code
 
@@ -82,15 +86,18 @@ These are checked by [reading the code](../crates/backend-wasm/src/code_shape.rs
 | Values passed through blocks in one function | 1,024 | 170 | The cost grows with this, times the square of the number of blocks |
 | Memories | 16 | 1 | Each can have an image of up to 1 MB, however little data it has |
 | Table entries | 1,000,000 | 5,894 | Tables can be laid out in advance |
-| Canonical functions | 2,048 | 15 | Each can need an adapter to be generated |
+| Canonical functions | 2,048 | 21 | Each can need an adapter to be generated |
+| Parts of the types in use, explained below | 100,000 | 973 | Wasmtime goes through the whole of a type each time it's used, at up to about 0.14 µs a part |
 | Declarations | 100,000 | 243 | Types, imports, exports, instances and so on |
 | Bytes of declarations | 8 MB | 25 KB | A single type can hold a lot |
 | Parameters and results in signatures | 1,000,000 | 34,360 | Each costs up to about 9 µs of generated glue code |
 | Time | 120 s | 2.9 s | A backstop, and the only limit that depends on the device |
 
-"Most in real code" for modules and canonical functions comes from our sample agents, because the other programs are single modules. Those figures say the least.
+"Most in real code" for modules, canonical functions and parts of types comes from our sample agents, because the other programs are single modules. Those figures say the least.
 
 Work adds up over all functions. For each function, it takes the values to track (its locals, its results and the most values on its operand stack), times the places to track them (its branch points and blocks, plus one), and squares the result. It's squared because the time grows that way. The most costly shape took 18 s as one function at the limit, and 35 s as 16 smaller functions at the limit, which is what this should keep it to. Without the square, those 16 functions could have been complex enough to take about 5 minutes.
+
+Parts of types add up over every use of a type, which means each import, each export, each instance and each canonical function. A type's parts are itself, each name in it and the parts of every type it holds, so a record of two numbers has five. A type counts again each time it's used, and each time it appears inside another type, because that's how Wasmtime goes through it. An instance made from exports counts twice, as Wasmtime converts the instance and then each type in it.
 
 ## Within the limits
 
@@ -111,10 +118,11 @@ These are the costliest components we could find that pass every limit:
 | 490 functions of 1,000 parameters and results, listed in a table | Under 0.1 MB | 6.7 s, 34 MB | |
 | 900 function types of 1,000 parameters | 0.9 MB | 7.7 s, 126 MB | |
 | 7 instance types of 100,000 functions | 7.3 MB | 6.8 s, 316 MB | |
-| 1,000 adapters for a deeply nested tuple | 0.1 MB | 4.7 s, 34 MB | 4.9 s, 39 MB |
+| 760 adapters for a tuple of tuples, nested 5 deep | Under 0.1 MB | 0.1 s, 24 MB | |
+| 8 imports of a function that takes a choice between 10,000 names | 0.1 MB | 0.0 s, 2 MB | |
 | A data segment | 127 MB | 0.1 s, 439 MB | 0.1 s, 362 MB |
 
-So the most we've seen is about 2.2 GB, and about 76 s for one component. The first row leaves out glue code, large types and adapters, which would add about 19 s on the Mac if they were all there too, so 95 s is a fairer worst case. On the emulator, that's about 116 s.
+So the most we've seen is about 2.2 GB, and about 76 s for one component. The first row leaves out glue code, large types and adapters, which would add about 15 s on the Mac if they were all there too, so 91 s is a fairer worst case. On the emulator, that's about 112 s.
 
 A refused package costs almost nothing. The bombs above were refused in under 10 ms on the Mac, because reading stops at the first limit that's broken. Reading and checking all of CPython takes 0.03 s, compared with 2.5 s to compile it.
 
@@ -138,11 +146,12 @@ Two settings did change. The image for a memory that's mostly empty is limited t
 ## What's left open
 
 - **Memory isn't enforced while compiling.** These limits keep it down by refusing what we know to be costly, and nothing stops a compile that uses more than expected. About 2.2 GB could get the app stopped on a low-end phone. A kind of bomb that we haven't found could use more, and we kept finding new ones while doing this work.
-- **An abandoned compile keeps running.** It can't be stopped, so it uses one core until it ends, and other packages wait for it. Within the limits that's about 95 s on the Mac. On a phone it could be several times that.
+- **An abandoned compile keeps running.** It can't be stopped, so it uses one core until it ends, and other packages wait for it. Within the limits that's about 91 s on the Mac. On a phone it could be several times that.
 - **Running out of memory ends the process.** If the compiler can't allocate memory, the host process usually ends, and there's no way to recover from that within the process.
 - **A separate process would close the first three.** It could be killed at any time and be given a memory limit. See [decision 0006](decisions/0006-limit-compile-cost.md) for why this comes later.
 - **The time limit depends on the device.** A package near these limits could compile in time on a Mac and not on a slow phone, so it wouldn't work everywhere.
 - **The compiler's panics aren't tested.** A panic while compiling is reported as invalid code, and frees the slot, but we found no input that causes one, so only the freeing is tested.
 - **The limits are tied to this version of Wasmtime.** They need measuring again after an upgrade.
+- **Only the uses of a type that we know about are counted.** The limit on parts of types covers the places where we found Wasmtime going through a type again. It may do the same somewhere we haven't looked.
 - **A compile runs on every load.** So these costs are paid every time, until [compiling once and saving the result](feasibility-android.md) is built.
 - **The limits are per backend.** A host should use one `WasmBackend`, because two could compile at once.
