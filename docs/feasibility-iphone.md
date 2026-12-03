@@ -28,7 +28,7 @@ These results would reopen the decision:
 | Do Habitat's time limits work under the interpreter? | Yes. A guest that won't stop was stopped 219 ms into a 200 ms limit, with machine code refused | Real iPhone |
 | Do Habitat's real agents and attack tests pass on the interpreter? | Yes, on computers. [The backend](architecture.md#backends) can run agents on it, and CI runs every test that way | Real iPhone |
 | Does the interpreter need a compiler in the app? | No. A build with no compiler runs Pulley bytecode, and is about 8 MB smaller, at 4.7 MB against 12.4 MB | A decision on [how agents get compiled](#how-agents-should-run-on-iphone) |
-| Does Habitat's real core build for iPhone? | The core and the Wasmtime backend do. The broker doesn't, because of its keystore library | A fix in [#34](https://github.com/kashmithnisakya/habitat/issues/34) |
+| Does Habitat's real core build for iPhone? | Yes. The core, the broker and the Wasmtime backend build, and CI keeps them building. The broker has no keystore there yet, so no secrets | A keystore from [#34](https://github.com/kashmithnisakya/habitat/issues/34) |
 | What does it cost? | [Measured in a simulator](#costs) | Real iPhone, memory limit, battery |
 | Does the App Store allow it? | [Not answered](#app-store-rules) | An answer from Apple |
 | Does it fit iPhone's background limits? | [On paper](#background-limits). Nothing was run | [#35](https://github.com/kashmithnisakya/habitat/issues/35) |
@@ -137,15 +137,17 @@ This fits the design, with three consequences for [#35](https://github.com/kashm
 
 ## Habitat's own code
 
-`cargo check --target aarch64-apple-ios-sim` was run on the real crates:
+CI checks the real crates for `aarch64-apple-ios` on every pull request, and for Android as well:
 
 | Crate | Result |
 |---|---|
 | `habitat-core` | Builds |
 | `habitat-backend-wasm` | Builds, and selects the interpreter on iPhone |
-| `habitat-broker` | Doesn't build. The `keyring` library's Apple store refuses to compile for iPhone without its `protected` feature |
+| `habitat-broker` | Builds, without a keystore |
 
-The broker's result isn't a surprise. [Decision 0008](decisions/0008-flutter-phone-app.md) keeps the keystore in the Swift layer, so the phone build should leave the desktop keystore out, which is part of [#34](https://github.com/kashmithnisakya/habitat/issues/34).
+The broker first failed to build, because the `keyring` library's Apple store refuses to compile for iPhone as the desktop uses it. [Decision 0008](decisions/0008-flutter-phone-app.md) keeps the keystore in the Swift layer, so the phone build now leaves the desktop keystore out, as the Android build already did. Until [#34](https://github.com/kashmithnisakya/habitat/issues/34) adds a phone keystore, the broker has nowhere to keep a secret on a phone, so there are none.
+
+Building isn't running. None of this code has run on an iPhone.
 
 ## Decision records
 
